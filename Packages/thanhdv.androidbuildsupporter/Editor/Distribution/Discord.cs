@@ -144,6 +144,12 @@ namespace ThanhDV.AndroidBuildSupporter
                 foreach (string warning in record.warnings) text.AppendLine("• " + warning);
             }
             if (failed && record.HasLog) text.AppendLine("**Build Log:** attached");
+            if (!string.IsNullOrEmpty(record.changelog))
+            {
+                text.AppendLine("**Changes:**");
+                text.AppendLine(record.changelog);
+                if (!string.IsNullOrEmpty(record.changelogNote)) text.AppendLine($"*{record.changelogNote}*");
+            }
             if (resend) text.AppendLine($"*Sent again from the history; built {record.finishedAt}.*");
             return text.ToString().TrimEnd();
         }

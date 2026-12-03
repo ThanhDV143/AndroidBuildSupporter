@@ -36,6 +36,12 @@ namespace ThanhDV.AndroidBuildSupporter
         /// <summary>"" uses the bundletool that ships with the Editor's Android module.</summary>
         public string bundletoolPath = "";
 
+        public string llmApiKey = "";
+        /// <summary>Builds attach the changelog draft of their variant.</summary>
+        public bool changelogEnabled;
+        public ChangelogDraft qaDraft = new ChangelogDraft();
+        public ChangelogDraft releaseDraft = new ChangelogDraft();
+
         /// <summary>Where the last build was kept before the history existed; moved into it once, then cleared.</summary>
         public BuildRecord lastBuild;
 

@@ -17,9 +17,10 @@ namespace ThanhDV.AndroidBuildSupporter
         private const string StylePath = "Packages/thanhdv.androidbuildsupporter/Editor/UI/BuildSupporterWindow.uss";
         private const string TabPref = "ThanhDV.AndroidBuildSupporter.Tab";
         private static readonly Regex SymbolPattern = new Regex("^[A-Za-z_][A-Za-z0-9_]*$");
-        private static readonly string[] Tabs = { "App", "Android", "Build", "Distribution", "History" };
-        private const int HistoryTab = 4;
+        private static readonly string[] Tabs = { "App", "Android", "Build", "Distribution", "Changelog", "History" };
+        private const int HistoryTab = 5;
 
+        private readonly ChangelogPage changelog = new ChangelogPage();
         private readonly HistoryPage history = new HistoryPage();
 
         /// <summary>AndroidArchitecture.X86, by value: Unity 6 marks it obsolete and no longer builds it.</summary>
@@ -86,6 +87,7 @@ namespace ThanhDV.AndroidBuildSupporter
             AddPage(scroll, BuildAndroidPage);
             AddPage(scroll, BuildBuildPage);
             AddPage(scroll, BuildDistributionPage);
+            AddPage(scroll, page => changelog.Build(page, form, this));
             AddPage(scroll, page => history.Build(page, form));
             BuildFooter(root);
 
@@ -109,7 +111,12 @@ namespace ThanhDV.AndroidBuildSupporter
 
         private void OnDisable() => BuildRunner.Changed -= OnBuildChanged;
 
-        private void OnFocus() => Refresh();
+        private void OnFocus()
+        {
+            Refresh();
+            // Commits made in another Git client show up when coming back to the window.
+            changelog.Reload();
+        }
 
         private void Refresh()
         {
@@ -128,7 +135,10 @@ namespace ThanhDV.AndroidBuildSupporter
         {
             if (buildQa == null) return;
             UpdateFooter();
-            if (!BuildRunner.IsRunning) Refresh();
+            if (BuildRunner.IsRunning) return;
+            Refresh();
+            // A build moves the last built commit and uses up the draft.
+            changelog.Reload();
         }
 
         private void UpdateFooter()
@@ -264,6 +274,8 @@ namespace ThanhDV.AndroidBuildSupporter
                 () => local.uploadEnabled, v => local.uploadEnabled = v, CheckUploadAsync);
             Switch(switches, "Notify Discord", "Send the result to Discord (Distribution tab)",
                 () => local.notifyEnabled, v => local.notifyEnabled = v, CheckNotifyAsync);
+            Switch(switches, "Attach changelog", "Add the changelog draft of the build's variant to the Discord message and the history (Changelog tab)",
+                () => local.changelogEnabled, v => local.changelogEnabled = v, CheckChangelogAsync);
             footer.Add(switches);
             // Results of what the user just did hide by themselves; problems that block the build stay until fixed.
             form.Notice(footer, () => switchMessage, () => switchMessageKind, autoHide: true);
@@ -393,6 +405,9 @@ namespace ThanhDV.AndroidBuildSupporter
             if (!settings.notifySuccess && !settings.notifyFailure) return "Tick Success or Failure under Notify on in the Distribution tab.";
             return await Discord.CheckAsync();
         }
+
+        private static async Task<string> CheckChangelogAsync() =>
+            await Git.HeadAsync() == null ? "The project must be in a git repository with at least one commit." : null;
 
         private static async Task<string> CheckUploadAsync()
         {
@@ -951,7 +966,7 @@ namespace ThanhDV.AndroidBuildSupporter
             }, "error");
 
             VisualElement storage = Form.Card(page, "Secrets",
-                $"Client secret, Google sign-in, webhook and keystore passwords are saved as plain text in {LocalSettings.RelativePath}, on this machine only.");
+                $"Client secret, Google sign-in, webhook, AI API key and keystore passwords are saved as plain text in {LocalSettings.RelativePath}, on this machine only.");
             form.Notice(storage, SecretsWarning, "error");
         }
 

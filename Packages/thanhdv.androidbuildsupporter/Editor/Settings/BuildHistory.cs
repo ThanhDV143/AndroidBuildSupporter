@@ -43,6 +43,11 @@ namespace ThanhDV.AndroidBuildSupporter
         public List<string> installedOn = new List<string>();
         public List<string> warnings = new List<string>();
         public string error;
+        /// <summary>The commit built; empty outside a git repository.</summary>
+        public string commit;
+        public string changelog;
+        /// <summary>Set when the build had uncommitted changes, which the changelog does not cover.</summary>
+        public string changelogNote;
 
         public bool HasLog => !string.IsNullOrEmpty(logPath) && File.Exists(logPath);
         public BuildFile Apk => files.FirstOrDefault(f => f.IsApk && f.Exists);

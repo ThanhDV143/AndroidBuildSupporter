@@ -25,4 +25,8 @@ MonoBehaviour:
   uploadReleaseApk: 1
   notifySuccess: 1
   notifyFailure: 1
-  mentionUserId: 397704752168960010, 1113124574696054835
+  mentionUserId: 397704752168960010
+  llmBaseUrl: https://llm.wokushop.com/v1
+  llmModel: claude-haiku-5-5
+  lastQaCommit: 
+  lastReleaseCommit: 

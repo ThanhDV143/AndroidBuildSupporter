@@ -631,3 +631,19 @@
 .abs-last-text:hover {
     opacity: 1;
 }
+
+/* --- Changelog ------------------------------------------------------------------------------------------- */
+
+.abs-multiline #unity-text-input,
+.abs-multiline-short #unity-text-input {
+    white-space: normal;
+    -unity-text-align: upper-left;
+}
+
+.abs-multiline #unity-text-input {
+    min-height: 140px;
+}
+
+.abs-multiline-short #unity-text-input {
+    min-height: 40px;
+}

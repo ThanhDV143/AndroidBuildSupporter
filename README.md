@@ -6,6 +6,7 @@ An Android build window for Unity: the settings you edit most in one place, QA a
 - **Build QA**: an APK with every scripting define symbol.
 - **Build release**: an AAB without the symbols you list, then a universal APK made from that AAB with bundletool.
 - **After a build**: install and open the APK with adb (USB or Wi-Fi), upload to Google Drive, report to Discord.
+- **Changelog**: an English changelog of the commits since the last build, written by an AI from the code diffs and attached to the Discord message.
 - **History**: the last 100 builds of this machine, to install, upload or report one again.
 - **Checks before Unity starts building**: keystore passwords, version code, package name, backend and architectures.
 
@@ -31,7 +32,7 @@ Each label has a coloured dot:
 
 Opening the window never changes Unity's settings; only your edits and a build do.
 
-Secrets (keystore passwords, Google client secret and sign-in, Discord webhook) are saved as plain text in `UserSettings/`, which Unity's `.gitignore` template ignores. The window warns when git does not ignore that file.
+Secrets (keystore passwords, Google client secret and sign-in, Discord webhook, AI API key) are saved as plain text in `UserSettings/`, which Unity's `.gitignore` template ignores. The window warns when git does not ignore that file.
 
 ## Version code
 
@@ -49,11 +50,12 @@ Each version part after the first takes 2 digits, then a 2-digit build number: `
 
 ## After a build
 
-Three switches above the build buttons turn each step on. A switch checks its setup when it is turned on and turns itself off, saying why, when something is missing.
+Four switches above the build buttons turn each step on. A switch checks its setup when it is turned on and turns itself off, saying why, when something is missing.
 
 - **Install & run**: installs the APK on the device chosen in the Build tab with the adb of the Editor's Android SDK, then opens the app. Install problems are reported as warnings and never fail the build.
 - **Upload to Drive**: uploads the files ticked in the Distribution tab.
 - **Notify Discord**: posts the result to the webhook in the Distribution tab.
+- **Attach changelog**: adds the changelog draft of the build's variant (Changelog tab) to the Discord message and the history.
 
 ### Installing over Wi-Fi
 
@@ -81,11 +83,26 @@ Files are uploaded to *Subfolder* (`Builds/{version}` by default, folders are cr
 
 Create a webhook in the channel settings (*Integrations → Webhooks*) and paste its URL. Every build message mentions the users in *Mention* (Discord user IDs separated by commas: *Settings → Advanced → Developer Mode*, then right-click a user → *Copy User ID*), and failed builds attach the build log.
 
+## Changelog
+
+The Changelog tab needs git on the PATH and a project in a git repository.
+
+- **AI writer**: the base URL (for example `https://api.example.com/v1`) and model of any OpenAI-compatible chat completions API are committed, so the team shares them; each machine enters its own API key, or sets the `ABS_LLM_API_KEY` environment variable (build machines). The base URL must be `https://`, or `http://` on localhost. *Choose* lists the models the key can use (`GET /models`) in a searchable drop-down; when the server does not list them, type the name. Without an AI writer the changelog lists the commit messages.
+- **Commit**: saves open scenes and assets, then commits every change (`git add -A`) with the message you type. Use your Git client for anything more.
+- **Changelog**: QA and Release each have a draft covering the commits since their last successful build. *Preview* writes it; edit it freely. With the *Attach changelog* switch above the build buttons on, a successful build adds its variant's draft to the Discord message and the history, then clears it. An empty draft attaches nothing.
+
+How it is written:
+
+- Commit messages are often vague, so the AI reads each commit's file list and the diff of its code files (`.cs`, shaders, `.json`, …); scenes, prefabs and art are listed by name only. Entries citing files the commit did not change are dropped. Each commit is summarised once and cached in `Library/ThanhDV.AndroidBuildSupporter/Changelog`; a long list is then merged into a short one with Added, Fixed and Changed.
+- The commit of each variant's last build is saved in the project settings and committed with the version code, so a build made on another machine counts too. With no build recorded, the last 20 commits are used.
+- When there are new commits after Preview, the build writes the draft again, or, if you edited it, adds the newer commits below your text.
+- Uncommitted changes are not in the changelog; the message says how many files were uncommitted. Commit before building for an exact changelog.
+
 ## History
 
 The History tab lists the last 100 builds made on this machine, newest first; click *Last* in the footer to open the latest one. Filter by QA or release, failed builds only, or version.
 
-Open a build to see its files, links, warnings, error and the slowest build steps, and to:
+Open a build to see its files, links, warnings, error, the slowest build steps, its commit and changelog, and to:
 
 - **Install again**: install its APK on the device chosen in the Build tab, for example to go back to an older version.
 - **Upload again**: upload the files that have no Drive link yet, after a failed upload.

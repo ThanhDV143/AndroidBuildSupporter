@@ -42,6 +42,13 @@ namespace ThanhDV.AndroidBuildSupporter
         /// <summary>Discord user IDs, separated by commas, mentioned in every build message, success or failure.</summary>
         public string mentionUserId = "";
 
+        /// <summary>OpenAI-compatible API of the AI writer, for example https://api.example.com/v1; the key is per machine.</summary>
+        public string llmBaseUrl = "";
+        public string llmModel = "";
+        /// <summary>Commit of the last successful build of each variant: the next changelog starts after it.</summary>
+        public string lastQaCommit = "";
+        public string lastReleaseCommit = "";
+
         public void Save() => Save(true);
     }
 }

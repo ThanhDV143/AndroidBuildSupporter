@@ -82,6 +82,10 @@ namespace ThanhDV.AndroidBuildSupporter
                 return;
             }
 
+            // The commit built, and the work not in it, which its changelog does not cover. No commit outside a git repository.
+            string head = await Git.HeadAsync();
+            int uncommitted = head == null ? 0 : (await Git.UncommittedAsync()).Count;
+
             BuildSupporterSettings settings = BuildSupporterSettings.instance;
             DateTime started = DateTime.Now;
             var watch = Stopwatch.StartNew();
@@ -95,7 +99,8 @@ namespace ThanhDV.AndroidBuildSupporter
                 package = package,
                 startedAt = started.ToString("yyyy-MM-dd HH:mm"),
                 folder = Naming.OutputFolder(variant, started),
-                driveFolder = Naming.DriveFolder(variant, started)
+                driveFolder = Naming.DriveFolder(variant, started),
+                commit = head
             };
             string fileName = Naming.FileName(variant, started);
             string apk = Path.Combine(record.folder, fileName + ".apk");
@@ -146,8 +151,13 @@ namespace ThanhDV.AndroidBuildSupporter
                         ? Task.FromResult(new List<string>())
                         : Adb.InstallAsync(installApk, package, local.installTarget, record.warnings);
                     Task upload = UploadAsync(variant, record, progress);
-                    await Task.WhenAll(install, upload);
+                    Task<string> changelog = Changelog.ForBuildAsync(variant, head);
+                    await Task.WhenAll(install, upload, changelog);
                     record.installedOn = install.Result;
+                    record.changelog = changelog.Result;
+                    if (record.changelog != null && uncommitted > 0)
+                        record.changelogNote = $"Built with {uncommitted} uncommitted file(s), which this changelog does not cover.";
+                    Changelog.OnBuilt(variant, head);
                     if (record.warnings.Count > 0) record.state = Warning;
                 }
             }

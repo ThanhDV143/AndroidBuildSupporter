@@ -191,6 +191,9 @@ namespace ThanhDV.AndroidBuildSupporter
             Info(details, "Drive folder", record.driveFolder);
             Info(details, "Installed on", record.installedOn.Count > 0 ? string.Join(", ", record.installedOn) : null);
             if (!string.IsNullOrEmpty(record.slowestSteps)) Info(details, "Slowest steps", record.slowestSteps);
+            Info(details, "Commit", Git.Short(record.commit));
+            if (!string.IsNullOrEmpty(record.changelog))
+                Info(details, "Changes", record.changelog + (string.IsNullOrEmpty(record.changelogNote) ? "" : "\n" + record.changelogNote));
 
             var actions = new VisualElement();
             actions.AddToClassList("abs-history-actions");
