@@ -71,6 +71,11 @@ namespace ThanhDV.AndroidBuildSupporter
             LocalSettings local = LocalSettings.instance;
             local.SyncKeystorePasswords();
 
+            // A build changes the build files itself (version code, last built commit) and commits them afterwards,
+            // but only when they hold no change of the user's: unsaved settings are written first to be seen.
+            AssetDatabase.SaveAssets();
+            bool commitBuildFiles = await Git.BuildFilesCleanAsync();
+
             SetStatus($"{title}: checking settings…");
             List<string> errors = await Preflight.RunAsync(variant);
             if (errors.Count > 0)
@@ -158,6 +163,11 @@ namespace ThanhDV.AndroidBuildSupporter
                     if (record.changelog != null && uncommitted > 0)
                         record.changelogNote = $"Built with {uncommitted} uncommitted file(s), which this changelog does not cover.";
                     Changelog.OnBuilt(variant, head);
+                    if (commitBuildFiles && head != null)
+                    {
+                        string commitError = await Git.CommitBuildFilesAsync($"Build {title} {record.version} ({record.code})");
+                        if (commitError != null) record.warnings.Add("Could not commit the build settings: " + commitError);
+                    }
                     if (record.warnings.Count > 0) record.state = Warning;
                 }
             }

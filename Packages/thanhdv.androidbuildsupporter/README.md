@@ -94,7 +94,8 @@ The Changelog tab needs git on the PATH and a project in a git repository.
 How it is written:
 
 - Commit messages are often vague, so the AI reads each commit's file list and the diff of its code files (`.cs`, shaders, `.json`, …); scenes, prefabs and art are listed by name only. Entries citing files the commit did not change are dropped. Each commit is summarised once and cached in `Library/ThanhDV.AndroidBuildSupporter/Changelog`; a long list is then merged into a short one with Added, Fixed and Changed.
-- The commit of each variant's last build is saved in the project settings and committed with the version code, so a build made on another machine counts too. With no build recorded, the last 20 commits are used.
+- The commit of each variant's last build is saved in the project settings with the version code, so a build made on another machine counts too. With no build recorded, the last 20 commits are used.
+- After a successful build, the tool commits these two settings files itself (`Build QA 1.0.0 (1000008)`, only those files, not pushed), so a clean working tree stays clean. It skips this when they already had uncommitted changes before the build, including Player Settings edited but not saved: commit those yourself.
 - When there are new commits after Preview, the build writes the draft again, or, if you edited it, adds the newer commits below your text.
 - Uncommitted changes are not in the changelog; the message says how many files were uncommitted. Commit before building for an exact changelog.
 

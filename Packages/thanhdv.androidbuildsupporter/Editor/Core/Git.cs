@@ -107,6 +107,22 @@ namespace ThanhDV.AndroidBuildSupporter
             return result.Output.Replace("\r", "");
         }
 
+        /// <returns>True when <see cref="BuildFiles"/> have no uncommitted change; false also outside a git repository.</returns>
+        public static async Task<bool> BuildFilesCleanAsync()
+        {
+            ProcessResult result = await RunAsync(new[] { "status", "--porcelain", "--" }.Concat(BuildFiles).ToArray());
+            return result.Succeeded && !Lines(result.Output).Any();
+        }
+
+        /// <summary>Commits only <see cref="BuildFiles"/>, leaving anything else staged as it is; hooks run as usual.</summary>
+        /// <returns>Null when committed or when they did not change, otherwise git's answer.</returns>
+        public static async Task<string> CommitBuildFilesAsync(string message)
+        {
+            if (await BuildFilesCleanAsync()) return null;
+            ProcessResult commit = await RunAsync(120000, new[] { "commit", "-m", message, "--" }.Concat(BuildFiles).ToArray());
+            return commit.Succeeded ? null : commit.Tail(4);
+        }
+
         /// <summary>Stages every change (git add -A) and commits it; hooks run as usual.</summary>
         /// <returns>Null when committed, otherwise git's answer.</returns>
         public static async Task<string> CommitAllAsync(string message)
