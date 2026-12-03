@@ -97,6 +97,7 @@ namespace ThanhDV.AndroidBuildSupporter
             Refresh();
             CheckSecretsIgnoredAsync();
             ListDevicesAsync();
+            _ = TurnOffInstallWithoutDeviceAsync(false);
             LoadAliasesAsync(false);
             // Signed in before the name was saved: read it once.
             if (GoogleAuth.IsSignedIn && string.IsNullOrEmpty(LocalSettings.instance.googleAccount)) LoadGoogleAccountAsync();
@@ -116,6 +117,7 @@ namespace ThanhDV.AndroidBuildSupporter
             Refresh();
             // Commits made in another Git client show up when coming back to the window.
             changelog.Reload();
+            _ = TurnOffInstallWithoutDeviceAsync(false);
         }
 
         private void Refresh()
@@ -144,8 +146,8 @@ namespace ThanhDV.AndroidBuildSupporter
         private void UpdateFooter()
         {
             bool running = BuildRunner.IsRunning;
-            buildQa.SetEnabled(!running);
-            buildRelease.SetEnabled(!running);
+            buildQa.SetEnabled(!running && !checkingDevices);
+            buildRelease.SetEnabled(!running && !checkingDevices);
             progress.style.display = running ? DisplayStyle.Flex : DisplayStyle.None;
             progressFill.style.width = Length.Percent(Mathf.Clamp01(BuildRunner.ProgressValue) * 100f);
             status.text = BuildRunner.Status;
@@ -282,8 +284,8 @@ namespace ThanhDV.AndroidBuildSupporter
 
             var buttons = new VisualElement();
             buttons.AddToClassList("abs-actions");
-            buildQa = new Button(() => BuildRunner.Start(BuildVariant.QA)) { text = "Build QA", tooltip = "APK with every scripting define symbol" };
-            buildRelease = new Button(() => BuildRunner.Start(BuildVariant.Release)) { text = "Build release", tooltip = "AAB without the release symbols, plus a universal APK made from it" };
+            buildQa = new Button(() => StartBuild(BuildVariant.QA)) { text = "Build QA", tooltip = "APK with every scripting define symbol" };
+            buildRelease = new Button(() => StartBuild(BuildVariant.Release)) { text = "Build release", tooltip = "AAB without the release symbols, plus a universal APK made from it" };
             buildQa.AddToClassList("abs-action");
             buildRelease.AddToClassList("abs-action");
             buildRelease.AddToClassList("abs-action-primary");
@@ -341,6 +343,48 @@ namespace ThanhDV.AndroidBuildSupporter
 
         private string switchMessage;
         private string switchMessageKind = "info";
+        private bool checkingDevices;
+
+        /// <summary>A build with Install & run on but no device to install on stops before it starts; pressing again builds.</summary>
+        private async void StartBuild(BuildVariant variant)
+        {
+            if (await TurnOffInstallWithoutDeviceAsync(true)) return;
+            BuildRunner.Start(variant);
+        }
+
+        /// <summary>
+        /// Turns Install & run off when no device of the target is connected. Checked when the window opens or gets
+        /// focus and when a build is pressed, rather than polling adb.
+        /// </summary>
+        /// <returns>True when the switch was turned off.</returns>
+        private async Task<bool> TurnOffInstallWithoutDeviceAsync(bool building)
+        {
+            LocalSettings local = LocalSettings.instance;
+            if (checkingDevices || !local.installEnabled || BuildRunner.IsRunning) return false;
+            checkingDevices = true;
+            if (building)
+            {
+                switchMessage = "Checking the device for Install & run…";
+                switchMessageKind = "info";
+            }
+            Refresh();
+            try
+            {
+                // The user may have turned the switch off while adb answered.
+                if (!await Adb.NoneConnectedAsync(local.installTarget) || !local.installEnabled) return false;
+                local.installEnabled = false;
+                local.Save();
+                switchMessage = "Install & run is off: no device is connected." + (building ? " Press the build button again to build without installing." : "");
+                switchMessageKind = "warning";
+                return true;
+            }
+            finally
+            {
+                if (building && switchMessageKind == "info") switchMessage = null;
+                checkingDevices = false;
+                Refresh();
+            }
+        }
 
         /// <summary>
         /// A switch that turns on only when <paramref name="check"/> finds nothing wrong; otherwise it turns itself

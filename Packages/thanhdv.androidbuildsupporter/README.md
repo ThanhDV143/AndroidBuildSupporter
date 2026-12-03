@@ -52,7 +52,7 @@ Each version part after the first takes 2 digits, then a 2-digit build number: `
 
 Four switches above the build buttons turn each step on. A switch checks its setup when it is turned on and turns itself off, saying why, when something is missing.
 
-- **Install & run**: installs the APK on the device chosen in the Build tab with the adb of the Editor's Android SDK, then opens the app. Install problems are reported as warnings and never fail the build.
+- **Install & run**: installs the APK on the device chosen in the Build tab with the adb of the Editor's Android SDK, then opens the app. When no device is connected, the switch turns itself off when the window opens or gets focus, or when a build button is pressed: that build does not start, press the button again to build without installing. Install problems are reported as warnings and never fail the build.
 - **Upload to Drive**: uploads the files ticked in the Distribution tab.
 - **Notify Discord**: posts the result to the webhook in the Distribution tab.
 - **Attach changelog**: adds the changelog draft of the build's variant (Changelog tab) to the Discord message and the history.

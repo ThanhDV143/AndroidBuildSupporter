@@ -97,12 +97,8 @@ namespace ThanhDV.AndroidBuildSupporter
         public static async Task<(List<AndroidDevice> devices, string error)> TargetsAsync(string target)
         {
             if (AndroidTools.Adb == null) return (null, "adb not found in the Android SDK the Editor uses.");
-            bool all = string.IsNullOrEmpty(target) || target == "*";
-
-            if (!all && IsNetworkSerial(target)) await ConnectAsync(target);
-            else if (all && IsNetworkSerial(LocalSettings.instance.wirelessAddress)) await ConnectAsync(LocalSettings.instance.wirelessAddress);
-
-            List<AndroidDevice> devices = await DevicesAsync();
+            bool all = IsAll(target);
+            List<AndroidDevice> devices = await ReconnectAndListAsync(target);
             if (all)
             {
                 List<AndroidDevice> ready = devices.Where(d => d.Ready).ToList();
@@ -116,6 +112,26 @@ namespace ThanhDV.AndroidBuildSupporter
             if (match.Serial == null) return (null, $"device {target} is not connected. Choose another device in the Build tab.");
             if (!match.Ready) return (null, $"{match.Label} is not authorized: allow USB debugging on the device.");
             return (new List<AndroidDevice> { match }, null);
+        }
+
+        /// <summary>
+        /// True when no device of the target is connected at all, after reconnecting a Wi-Fi one: installing could
+        /// only be skipped. A connected but unauthorized device is not "none", the user has to act on it.
+        /// </summary>
+        public static async Task<bool> NoneConnectedAsync(string target)
+        {
+            if (AndroidTools.Adb == null) return false;
+            List<AndroidDevice> devices = await ReconnectAndListAsync(target);
+            return IsAll(target) ? devices.Count == 0 : devices.All(d => d.Serial != target);
+        }
+
+        private static bool IsAll(string target) => string.IsNullOrEmpty(target) || target == "*";
+
+        private static async Task<List<AndroidDevice>> ReconnectAndListAsync(string target)
+        {
+            if (!IsAll(target) && IsNetworkSerial(target)) await ConnectAsync(target);
+            else if (IsAll(target) && IsNetworkSerial(LocalSettings.instance.wirelessAddress)) await ConnectAsync(LocalSettings.instance.wirelessAddress);
+            return await DevicesAsync();
         }
 
         // --- Wireless debugging --------------------------------------------------------------------------------

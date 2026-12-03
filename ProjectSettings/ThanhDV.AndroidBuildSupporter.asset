@@ -28,5 +28,5 @@ MonoBehaviour:
   mentionUserId: 397704752168960010
   llmBaseUrl: https://llm.wokushop.com/v1
   llmModel: claude-haiku-5-5
-  lastQaCommit: 
+  lastQaCommit: 00f8140121d333e9990d66f76b00cabe72e4e49e
   lastReleaseCommit: 
