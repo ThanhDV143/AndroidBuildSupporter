@@ -294,7 +294,7 @@ Answer with JSON only, in this shape:
             string note = null;
             if (pending.Count > 0 && !Llm.IsConfigured)
             {
-                note = "The AI writer is not set up (Changelog tab), so the commit messages are listed.";
+                note = "Changelog AI is not set up (Distribution tab), so the commit messages are listed.";
             }
             else if (pending.Count > 0)
             {

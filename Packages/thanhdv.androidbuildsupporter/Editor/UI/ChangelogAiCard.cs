@@ -7,8 +7,8 @@ using UnityEngine.UIElements;
 
 namespace ThanhDV.AndroidBuildSupporter
 {
-    /// <summary>The Changelog tab: the AI writer's API. The changelog itself is reviewed when a build starts.</summary>
-    internal sealed class ChangelogPage
+    /// <summary>The Changelog AI card of the Distribution tab: the AI writer's API. The changelog itself is reviewed when a build starts.</summary>
+    internal sealed class ChangelogAiCard
     {
         private Form form;
         private EditorWindow window;
@@ -28,8 +28,8 @@ namespace ThanhDV.AndroidBuildSupporter
             BuildSupporterSettings settings = BuildSupporterSettings.instance;
             LocalSettings local = LocalSettings.instance;
 
-            VisualElement writer = Form.Card(page, "AI writer",
-                "Any OpenAI-compatible chat completions API. It reads the code diff of each commit, so vague commit messages still give a useful changelog. Without it, the changelog lists the commit messages.");
+            VisualElement writer = Form.Card(page, "Changelog AI",
+                "Writes the changelog from each commit's diff. Any OpenAI-compatible API; without it, commit messages are listed.");
             form.Text(writer, "Base URL", () => settings.llmBaseUrl, v => SaveSetting(() => settings.llmBaseUrl = v.Trim()), Source.Tool)
                 .tooltip = "For example https://api.example.com/v1";
             TextField model = form.Text(writer, "Model", () => settings.llmModel, v => SaveSetting(() => settings.llmModel = v.Trim()), Source.Tool);

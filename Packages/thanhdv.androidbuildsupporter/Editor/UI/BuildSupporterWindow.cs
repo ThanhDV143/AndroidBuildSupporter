@@ -17,10 +17,10 @@ namespace ThanhDV.AndroidBuildSupporter
         public const string StylePath = "Packages/thanhdv.androidbuildsupporter/Editor/UI/BuildSupporterWindow.uss";
         private const string TabPref = "ThanhDV.AndroidBuildSupporter.Tab";
         private static readonly Regex SymbolPattern = new Regex("^[A-Za-z_][A-Za-z0-9_]*$");
-        private static readonly string[] Tabs = { "App", "Android", "Build", "Distribution", "Changelog", "History" };
-        private const int HistoryTab = 5;
+        private static readonly string[] Tabs = { "App", "Android", "Build", "Distribution", "History" };
+        private const int HistoryTab = 4;
 
-        private readonly ChangelogPage changelog = new ChangelogPage();
+        private readonly ChangelogAiCard changelogAi = new ChangelogAiCard();
         private readonly HistoryPage history = new HistoryPage();
 
         /// <summary>AndroidArchitecture.X86, by value: Unity 6 marks it obsolete and no longer builds it.</summary>
@@ -87,7 +87,6 @@ namespace ThanhDV.AndroidBuildSupporter
             AddPage(scroll, BuildAndroidPage);
             AddPage(scroll, BuildBuildPage);
             AddPage(scroll, BuildDistributionPage);
-            AddPage(scroll, page => changelog.Build(page, form, this));
             AddPage(scroll, page => history.Build(page, form));
             BuildFooter(root);
 
@@ -518,14 +517,16 @@ namespace ThanhDV.AndroidBuildSupporter
                 PlayerSettings.bundleVersion = v.Trim();
                 versionError = VersionCode.Evaluate(out nextCode);
             }, Source.Unity);
-            form.Info(version, "Bundle version code", () =>
+            // The code the next build uses; Player Settings only gets it when that build starts.
+            form.Info(version, "Bundle version code", () => $"{nextCode}  ·  build {VersionCode.BuildOf(nextCode):00}", Source.Unity);
+            form.Hint(version, () =>
             {
-                int code = PlayerSettings.Android.bundleVersionCode;
-                return $"{code}  ·  build {VersionCode.BuildOf(code):00}";
-            }, Source.Unity);
-            form.Hint(version, () => versionError == null && nextCode != PlayerSettings.Android.bundleVersionCode
-                ? $"The next build uses {nextCode} (version {PlayerSettings.bundleVersion}, build {VersionCode.BuildOf(nextCode):00})."
-                : null);
+                int current = PlayerSettings.Android.bundleVersionCode;
+                if (versionError != null || nextCode == current) return null;
+                return VersionCode.Tagged?.Contains(current) == true
+                    ? $"Previous build: {current} (build {VersionCode.BuildOf(current):00})."
+                    : $"Player Settings has {current} until a build starts.";
+            });
             form.Hint(version, "Each part after the first takes 2 digits, then a 2-digit build number that goes up after every successful build and restarts at 00 for a new version.");
             form.Notice(version, () => versionError, "error");
 
@@ -1020,6 +1021,8 @@ namespace ThanhDV.AndroidBuildSupporter
                 string[] invalid = Discord.MentionIds(settings.mentionUserId).Invalid;
                 return invalid.Length == 0 ? null : $"Not a Discord user ID (digits only): {string.Join(", ", invalid)}. These are skipped.";
             }, "error");
+
+            changelogAi.Build(page, form, this);
 
             VisualElement storage = Form.Card(page, "Secrets",
                 $"Client secret, Google sign-in, webhook, AI API key and keystore passwords are saved as plain text in {LocalSettings.RelativePath}, on this machine only.");

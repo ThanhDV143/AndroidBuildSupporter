@@ -89,7 +89,7 @@ Create a webhook in the channel settings (*Integrations → Webhooks*) and paste
 
 Needs git on the PATH and a project in a git repository with at least one commit.
 
-### AI writer (Changelog tab)
+### Changelog AI (Distribution tab)
 
 The base URL (for example `https://api.example.com/v1`) and model of any OpenAI-compatible chat completions API are committed, so the team shares them; each machine enters its own API key, or sets the `ABS_LLM_API_KEY` environment variable (build machines). The base URL must be `https://`, or `http://` on localhost. *Choose* lists the models the key can use (`GET /models`) in a searchable drop-down; when the server does not list them, type the name. Without an AI writer the changelog lists the commit messages.
 
@@ -99,7 +99,7 @@ With *Attach changelog* on, *Build QA* and *Build release* open a review window 
 
 - **Uncommitted changes** (`.meta` files not listed): type a message and *Commit* to have them in the changelog (saves open scenes and assets, then `git add -A`). Left uncommitted, they are built but not in the changelog, and the build says how many.
 - **Changelog**: written for this build, then editable. *Regenerate* reads every commit again.
-- **Build** uses the text as it is; **Build without changelog** attaches none. *Cancel*, or a build stopped by its checks, keeps the text until HEAD moves.
+- **Build** uses the text as it is; **Build without changelog** attaches none. Closing the window, or a build stopped by its checks, keeps the text until HEAD moves.
 
 Without the switch, a build button builds at once with no changelog.
 
