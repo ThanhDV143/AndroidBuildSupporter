@@ -517,16 +517,11 @@ namespace ThanhDV.AndroidBuildSupporter
                 PlayerSettings.bundleVersion = v.Trim();
                 versionError = VersionCode.Evaluate(out nextCode);
             }, Source.Unity);
-            // The code the next build uses; Player Settings only gets it when that build starts.
+            // The code the next build uses; Player Settings only holds it while that build runs.
             form.Info(version, "Bundle version code", () => $"{nextCode}  ·  build {VersionCode.BuildOf(nextCode):00}", Source.Unity);
-            form.Hint(version, () =>
-            {
-                int current = PlayerSettings.Android.bundleVersionCode;
-                if (versionError != null || nextCode == current) return null;
-                return VersionCode.Tagged?.Contains(current) == true
-                    ? $"Previous build: {current} (build {VersionCode.BuildOf(current):00})."
-                    : $"Player Settings has {current} until a build starts.";
-            });
+            form.Hint(version, () => VersionCode.LastTagged > 0
+                ? $"Last tagged build: {VersionCode.LastTagged} (build {VersionCode.BuildOf(VersionCode.LastTagged.Value):00})."
+                : null);
             form.Hint(version, "Each part after the first takes 2 digits, then a 2-digit build number that goes up after every successful build and restarts at 00 for a new version.");
             form.Notice(version, () => versionError, "error");
 

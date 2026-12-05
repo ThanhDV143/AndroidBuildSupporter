@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using UnityEditor;
 
@@ -81,32 +83,46 @@ namespace ThanhDV.AndroidBuildSupporter
         }
 
         /// <summary>
-        /// The codes of the builds tagged in git, read by <see cref="LoadTaggedAsync"/>; null outside a git repository.
-        /// In a repository the stored code is the one the last build used, and a code without a tag (a failed build)
-        /// is used again; outside one, a successful build stores the next code itself.
+        /// The highest code of the builds tagged in git (0 when none), read by <see cref="LoadTaggedAsync"/>; null
+        /// outside a git repository.
         /// </summary>
-        public static HashSet<int> Tagged { get; private set; }
+        public static int? LastTagged { get; private set; }
 
-        public static async Task LoadTaggedAsync() =>
-            Tagged = await Git.HeadAsync() == null ? null : await Git.TaggedCodesAsync();
+        public static async Task LoadTaggedAsync()
+        {
+            HashSet<int> codes = await Git.HeadAsync() == null ? null : await Git.TaggedCodesAsync();
+            LastTagged = codes == null ? (int?)null : codes.DefaultIfEmpty(0).Max();
+        }
+
+        /// <summary>The code of the build running, which Player Settings holds until it ends.</summary>
+        private static int? building;
+        private static int restoreCode;
 
         /// <summary>
-        /// The version code the next build uses, without writing anything: the current code when it belongs to the
-        /// current version and no build is tagged with it, the code after it when one is, otherwise the new version's
-        /// code with build 00.
+        /// The version code the next build uses, without writing anything.
+        /// In a git repository: the highest of the code after the last tagged build, the version's build 00 and the
+        /// code after Player Settings' one, which only serves as a floor for projects built before their first tag.
+        /// A code without a tag (a failed build) is free again.
+        /// Outside one: Player Settings' code while it belongs to the version, otherwise the version's build 00.
         /// </summary>
         /// <returns>Null when that code is valid, otherwise why it is not.</returns>
         public static string Evaluate(out int next)
         {
             int current = PlayerSettings.Android.bundleVersionCode;
-            next = current;
+            next = building ?? current;
+            if (building != null) return null;
             if (!TryGetBase(PlayerSettings.bundleVersion, Parts, out int baseCode, out string error)) return error;
-            if (current / 100 == baseCode)
+
+            if (LastTagged != null)
             {
-                if (Tagged != null && Tagged.Contains(current)) next = current + 1;
-                return null;
+                int tagged = LastTagged.Value + 1;
+                next = Math.Max(Math.Max(tagged, baseCode * 100), current + 1);
+                if (next / 100 == baseCode) return null;
+                string reason = next == tagged ? $"the last tagged build is {LastTagged}" : $"Player Settings has {current}";
+                return $"Version {PlayerSettings.bundleVersion} only has codes {baseCode * 100}–{baseCode * 100 + MaxBuild}, but {reason}. Raise the version.";
             }
 
+            if (current / 100 == baseCode) return null;
             int code = baseCode * 100;
             if (code <= current)
                 return $"Version {PlayerSettings.bundleVersion} gives version code {code}, which is not above the current {current}. " +
@@ -115,15 +131,42 @@ namespace ThanhDV.AndroidBuildSupporter
             return null;
         }
 
+        /// <summary>The code of the build running, or the one the next build uses.</summary>
+        public static int Next
+        {
+            get
+            {
+                Evaluate(out int next);
+                return next;
+            }
+        }
+
         /// <summary>
-        /// Writes the code <see cref="Evaluate"/> gives. Only called when a build starts, so changing the version
-        /// without building never moves it.
+        /// Writes the code <see cref="Evaluate"/> gives into Player Settings for the build that starts, until
+        /// <see cref="EndBuild"/>. Only called when a build starts, so changing the version without building never moves it.
         /// </summary>
         public static string Apply()
         {
             string error = Evaluate(out int next);
-            if (error == null && next != PlayerSettings.Android.bundleVersionCode) PlayerSettings.Android.bundleVersionCode = next;
-            return error;
+            if (error != null || building != null) return error;
+            restoreCode = PlayerSettings.Android.bundleVersionCode;
+            PlayerSettings.Android.bundleVersionCode = next;
+            building = next;
+            return null;
+        }
+
+        /// <summary>
+        /// In a git repository the build's tag holds its code, so Player Settings gets its own code back and the
+        /// working tree stays as it was. Outside one, the code stays for a failed build to use again; a successful
+        /// one stores the next code itself.
+        /// </summary>
+        public static void EndBuild()
+        {
+            if (building == null) return;
+            building = null;
+            if (LastTagged == null) return;
+            PlayerSettings.Android.bundleVersionCode = restoreCode;
+            AssetDatabase.SaveAssets();
         }
 
         private static bool IsDigits(string s)

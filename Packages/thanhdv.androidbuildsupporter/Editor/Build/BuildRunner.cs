@@ -60,6 +60,7 @@ namespace ThanhDV.AndroidBuildSupporter
             }
             finally
             {
+                VersionCode.EndBuild();
                 EditorApplication.UnlockReloadAssemblies();
                 IsRunning = false;
                 Changed?.Invoke();
@@ -73,8 +74,15 @@ namespace ThanhDV.AndroidBuildSupporter
             LocalSettings local = LocalSettings.instance;
             local.SyncKeystorePasswords();
 
+            // The version code comes after the codes builds were tagged with, also on the other machines.
+            string head = await Git.HeadAsync();
+            if (head != null)
+            {
+                SetStatus($"{title}: fetching build tags…");
+                string fetchError = await Git.FetchTagsAsync();
+                if (fetchError != null) Debug.LogWarning("[Android Build Supporter] Could not fetch the build tags, so the version code only counts the tags of this machine: " + fetchError);
+            }
             SetStatus($"{title}: checking settings…");
-            // The version code depends on which codes builds were tagged with.
             await VersionCode.LoadTaggedAsync();
             List<string> errors = await Preflight.RunAsync(variant);
             if (errors.Count > 0)
@@ -84,18 +92,6 @@ namespace ThanhDV.AndroidBuildSupporter
                 Debug.LogError("[Android Build Supporter] Build stopped:\n" + message);
                 EditorUtility.DisplayDialog($"{title} build stopped", message, "OK");
                 return;
-            }
-
-            // In a git repository every build is its own commit holding the version code it uses, so the working tree
-            // stays clean and the build's tag marks exactly what was built. No commit outside a repository.
-            string head = await Git.HeadAsync();
-            string commitError = null;
-            if (head != null)
-            {
-                SetStatus($"{title}: committing the version code…");
-                AssetDatabase.SaveAssets();
-                commitError = await Git.CommitBuildFileAsync(Git.BuildMessage(variant, PlayerSettings.bundleVersion, PlayerSettings.Android.bundleVersionCode));
-                head = await Git.HeadAsync();
             }
 
             BuildSupporterSettings settings = BuildSupporterSettings.instance;
@@ -116,7 +112,6 @@ namespace ThanhDV.AndroidBuildSupporter
                 changelog = changelog,
                 changelogNote = changelog == null ? null : changelogNote
             };
-            if (commitError != null) record.warnings.Add("Could not commit the version code: " + commitError);
             string fileName = Naming.FileName(variant, started);
             string apk = Path.Combine(record.folder, fileName + ".apk");
             string aab = Path.Combine(record.folder, fileName + ".aab");
@@ -146,7 +141,7 @@ namespace ThanhDV.AndroidBuildSupporter
                 else
                 {
                     // Google Play never accepts the same code twice. In a repository the build's tag says the code is
-                    // used; outside one the next code is stored now.
+                    // used, and the next build takes the one after it; outside one the next code is stored now.
                     if (head == null)
                     {
                         PlayerSettings.Android.bundleVersionCode = record.code + 1;
@@ -211,7 +206,7 @@ namespace ThanhDV.AndroidBuildSupporter
         }
 
         /// <summary>
-        /// Tags the build's commit with its changelog, which the next changelogs start from and a release gathers.
+        /// Tags the commit built, HEAD when the build started, with the build's code and changelog, which the next changelogs start from and a release gathers.
         /// The tag stays local like the commit; push.followTags is turned on so pushing the branch carries it.
         /// </summary>
         private static async Task TagAsync(BuildVariant variant, BuildRecord record, string changelog)

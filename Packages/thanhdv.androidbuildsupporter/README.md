@@ -39,10 +39,11 @@ Secrets (keystore passwords, Google client secret and sign-in, Discord webhook, 
 Each version part after the first takes 2 digits, then a 2-digit build number: `1.2.3` build 0 is `1020300`, `1.11` build 3 is `11103`.
 
 - *Version parts* (App tab, 3 by default) is fixed per project. Every part after the first must be 0–99 without a leading zero.
-- The code is written when a build starts: changing the version back and forth without building changes nothing.
-- The build number goes up after every successful build and restarts at 00 for a new version.
-- In a git repository, every build commits the code it uses on its own (`Build QA 1.0.0 (1000009)`, only `ProjectSettings/ProjectSettings.asset`) and a successful build tags that commit (`qa/1.0.0-1000009`, `release/…`). The stored code is the last one used: the next build takes the code after it, and the code of a failed build, which has no tag, is used again. Nothing is left uncommitted after a build.
-- Outside a git repository, a successful build stores the next code in Player Settings instead.
+- The build number goes up after every successful build and restarts at 00 for a new version. *Bundle version code* in the App tab shows the code the next build uses.
+- In a git repository the code comes from the build tags. A successful build tags the commit it was built from (`qa/1.0.0-1000009`, `release/…`); the next build takes the highest of the code after the last tag, the version's build 00 and the code after Player Settings' one. A failed build has no tag, so its code is used again. The build tags of the remote are fetched before each build, so two machines do not take the same code.
+- Player Settings only holds the code while a build runs, then gets its own value back: a build leaves nothing to commit. Its value only matters for a project with codes already on Google Play and no tag yet: the first tagged build goes above it.
+- A version lower than the last tagged build, or with all 100 build numbers used, stops the build: raise the version.
+- Outside a git repository the code is stored in Player Settings: a successful build stores the next one, and changing the version back and forth without building changes nothing.
 
 ## Release builds
 
@@ -117,7 +118,7 @@ The first tagged build turns on `push.followTags` in the repository (unless set)
 ### How it is written
 
 - Commit messages are often vague, so the AI reads each commit's file list and the diff of its code files (`.cs`, shaders, `.json`, …); scenes, prefabs and art are listed by name only. Entries citing files the commit did not change are dropped.
-- Each commit is summarised once and cached in `Library/ThanhDV.AndroidBuildSupporter/Changelog`, which is reused when a review is opened again. Build commits are skipped.
+- Each commit is summarised once and cached in `Library/ThanhDV.AndroidBuildSupporter/Changelog`, which is reused when a review is opened again.
 - A long list is merged into a short one with Added, Fixed and Changed; an entry the AI neither merges nor drops on purpose is kept, so none is lost silently. At most the newest 300 commits are read.
 
 ## History

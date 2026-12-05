@@ -21,7 +21,7 @@ namespace ThanhDV.AndroidBuildSupporter
             return (pattern ?? "")
                 .Replace("{product}", PlayerSettings.productName)
                 .Replace("{version}", PlayerSettings.bundleVersion)
-                .Replace("{code}", PlayerSettings.Android.bundleVersionCode.ToString())
+                .Replace("{code}", VersionCode.Next.ToString())
                 .Replace("{variant}", variant == BuildVariant.QA ? "qa" : "release")
                 .Replace("{date}", time.ToString("yyyyMMdd"))
                 .Replace("{time}", time.ToString("HHmm"));

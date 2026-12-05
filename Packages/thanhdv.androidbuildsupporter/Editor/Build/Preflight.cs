@@ -29,8 +29,6 @@ namespace ThanhDV.AndroidBuildSupporter
             string versionError = VersionCode.Apply();
             if (versionError != null)
                 errors.Add(versionError.StartsWith("Version", StringComparison.Ordinal) ? versionError : $"Version {PlayerSettings.bundleVersion}: {versionError}");
-            else if (VersionCode.BuildOf(PlayerSettings.Android.bundleVersionCode) >= VersionCode.MaxBuild)
-                errors.Add($"Version {PlayerSettings.bundleVersion} has used all {VersionCode.MaxBuild} build numbers. Raise the version.");
 
             string package = PlayerSettings.GetApplicationIdentifier(UnityCompat.Android);
             if (!PackagePattern.IsMatch(package ?? ""))

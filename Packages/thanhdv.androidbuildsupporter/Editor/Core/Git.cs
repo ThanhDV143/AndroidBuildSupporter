@@ -25,8 +25,8 @@ namespace ThanhDV.AndroidBuildSupporter
     /// <summary>The git commands the builds and the changelog need, run in the project folder with the git on the PATH.</summary>
     internal static class Git
     {
-        /// <summary>The file a build commit holds: the version code the build uses.</summary>
-        public const string BuildFile = "ProjectSettings/ProjectSettings.asset";
+        /// <summary>The file a build commit of an older version of the tool held: the version code the build used.</summary>
+        private const string BuildFile = "ProjectSettings/ProjectSettings.asset";
 
         private static readonly Regex HashPattern = new Regex("^[0-9a-f]{7,40}$");
         private static readonly Regex TagPattern = new Regex(@"^(qa|release)/[0-9.]+-(\d+)$");
@@ -42,15 +42,15 @@ namespace ThanhDV.AndroidBuildSupporter
         public static string TagName(BuildVariant variant, string version, int code) =>
             $"{(variant == BuildVariant.Release ? "release" : "qa")}/{version}-{code}";
 
-        public static string BuildMessage(BuildVariant variant, string version, int code) =>
-            $"Build {(variant == BuildVariant.Release ? "Release" : "QA")} {version} ({code})";
-
-        /// <summary>A commit made by a build, which only records the version code: not a change to report.</summary>
+        /// <summary>A commit made by a build of an older version of the tool, which only recorded the version code: not a change to report.</summary>
         public static bool IsBuildCommit(GitCommit commit, IEnumerable<string> files) =>
             BuildSubject.IsMatch(commit.Subject ?? "") && files.All(f => f == BuildFile);
 
+        /// <summary>Git asks for nothing in a terminal: a remote needing a password fails instead of waiting.</summary>
+        private static readonly Dictionary<string, string> NoPrompt = new Dictionary<string, string> { { "GIT_TERMINAL_PROMPT", "0" } };
+
         private static Task<ProcessResult> RunAsync(int timeoutMs, params string[] arguments) =>
-            ProcessRunner.RunAsync("git", new[] { "-c", "core.quotepath=false" }.Concat(arguments), timeoutMs: timeoutMs, workingDirectory: AndroidTools.ProjectRoot);
+            ProcessRunner.RunAsync("git", new[] { "-c", "core.quotepath=false" }.Concat(arguments), NoPrompt, timeoutMs, AndroidTools.ProjectRoot);
 
         private static Task<ProcessResult> RunAsync(params string[] arguments) => RunAsync(30000, arguments);
 
@@ -128,18 +128,15 @@ namespace ThanhDV.AndroidBuildSupporter
             });
         }
 
-        /// <summary>
-        /// Commits <see cref="BuildFile"/> on its own, leaving anything else staged as it is; hooks run as usual.
-        /// Nothing is committed when it did not change.
-        /// </summary>
-        /// <returns>Null when committed or unchanged, otherwise git's answer.</returns>
-        public static async Task<string> CommitBuildFileAsync(string message)
+        /// <summary>Fetches the build tags of the other machines, so no build takes a code one of them used.</summary>
+        /// <returns>Null when fetched or when the repository has no remote, otherwise git's answer.</returns>
+        public static async Task<string> FetchTagsAsync()
         {
-            ProcessResult status = await RunAsync("status", "--porcelain", "--", BuildFile);
-            if (!status.Succeeded) return status.Tail(2);
-            if (!Lines(status.Output).Any()) return null;
-            ProcessResult commit = await RunAsync(120000, "commit", "-m", message, "--", BuildFile);
-            return commit.Succeeded ? null : commit.Tail(4);
+            ProcessResult remotes = await RunAsync("remote");
+            if (!remotes.Succeeded) return remotes.Tail(2);
+            if (!Lines(remotes.Output).Any()) return null;
+            ProcessResult fetch = await RunAsync(20000, "fetch", "--tags", "--quiet");
+            return fetch.Succeeded ? null : fetch.Tail(3);
         }
 
         /// <returns>The build tag matching <paramref name="pattern"/> nearest to HEAD in its history, or null when there is none.</returns>

@@ -30,9 +30,8 @@ namespace ThanhDV.AndroidBuildSupporter
         private string head;
         private bool loaded;
         private bool busy;
-        /// <summary>Changed files to show, without .meta files and the build file.</summary>
+        /// <summary>Changed files to show, without .meta files.</summary>
         private List<string> uncommitted = new List<string>();
-        private bool buildFileChanged;
         private string commitMessage = "";
         private ChangelogResult result;
         private string text = "";
@@ -84,7 +83,6 @@ namespace ThanhDV.AndroidBuildSupporter
             VisualElement changes = Form.Card(page, "Uncommitted changes",
                 "Commit them to have them in this build's changelog. Left uncommitted, they are built but not in the changelog.");
             form.Hint(changes, FileList);
-            form.Hint(changes, () => buildFileChanged ? "ProjectSettings.asset has changes too: they go into the build's commit with the version code." : null);
             VisualElement messageRow = Form.Row(changes, "Message");
             TextField message = form.TextIn(messageRow, () => commitMessage, v => commitMessage = v);
             // Follows typing, so the Commit button is enabled as soon as there is a message.
@@ -177,10 +175,7 @@ namespace ThanhDV.AndroidBuildSupporter
                 SetStatus(error ?? "This project is not a git repository with commits.", "error");
                 return;
             }
-            uncommitted = changes
-                .Where(c => Git.PathOf(c) != Git.BuildFile && !Git.PathOf(c).EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            buildFileChanged = changes.Any(c => Git.PathOf(c) == Git.BuildFile);
+            uncommitted = changes.Where(c => !Git.PathOf(c).EndsWith(".meta", StringComparison.OrdinalIgnoreCase)).ToList();
             loaded = true;
             string versionError = VersionCode.Evaluate(out int code);
             titleContent = new GUIContent(versionError == null ? $"{Title(variant)} {PlayerSettings.bundleVersion} ({code})" : Title(variant));
