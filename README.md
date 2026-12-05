@@ -6,7 +6,7 @@ An Android build window for Unity: the settings you edit most in one place, QA a
 - **Build QA**: an APK with every scripting define symbol.
 - **Build release**: an AAB without the symbols you list, then a universal APK made from that AAB with bundletool.
 - **After a build**: install and open the APK with adb (USB or Wi-Fi), upload to Google Drive, report to Discord.
-- **Changelog**: an English changelog of the commits since the last build, written by an AI from the code diffs and attached to the Discord message.
+- **Changelog**: an English changelog written by an AI from the code diffs, reviewed before each build and attached to the Discord message.
 - **History**: the last 100 builds of this machine, to install, upload or report one again.
 - **Checks before Unity starts building**: keystore passwords, version code, package name, backend and architectures.
 
@@ -41,6 +41,8 @@ Each version part after the first takes 2 digits, then a 2-digit build number: `
 - *Version parts* (App tab, 3 by default) is fixed per project. Every part after the first must be 0–99 without a leading zero.
 - The code is written when a build starts: changing the version back and forth without building changes nothing.
 - The build number goes up after every successful build and restarts at 00 for a new version.
+- In a git repository, every build commits the code it uses on its own (`Build QA 1.0.0 (1000009)`, only `ProjectSettings/ProjectSettings.asset`) and a successful build tags that commit (`qa/1.0.0-1000009`, `release/…`). The stored code is the last one used: the next build takes the code after it, and the code of a failed build, which has no tag, is used again. Nothing is left uncommitted after a build.
+- Outside a git repository, a successful build stores the next code in Player Settings instead.
 
 ## Release builds
 
@@ -55,7 +57,7 @@ Four switches above the build buttons turn each step on. A switch checks its set
 - **Install & run**: installs the APK on the device chosen in the Build tab with the adb of the Editor's Android SDK, then opens the app. When no device is connected, the switch turns itself off when the window opens or gets focus, or when a build button is pressed: that build does not start, press the button again to build without installing. Install problems are reported as warnings and never fail the build.
 - **Upload to Drive**: uploads the files ticked in the Distribution tab.
 - **Notify Discord**: posts the result to the webhook in the Distribution tab.
-- **Attach changelog**: adds the changelog draft of the build's variant (Changelog tab) to the Discord message and the history.
+- **Attach changelog**: a build button first opens the changelog review (see [Changelog](#changelog)); the reviewed changelog goes into the Discord message, the history and the build's tag.
 
 ### Installing over Wi-Fi
 
@@ -85,19 +87,38 @@ Create a webhook in the channel settings (*Integrations → Webhooks*) and paste
 
 ## Changelog
 
-The Changelog tab needs git on the PATH and a project in a git repository.
+Needs git on the PATH and a project in a git repository with at least one commit.
 
-- **AI writer**: the base URL (for example `https://api.example.com/v1`) and model of any OpenAI-compatible chat completions API are committed, so the team shares them; each machine enters its own API key, or sets the `ABS_LLM_API_KEY` environment variable (build machines). The base URL must be `https://`, or `http://` on localhost. *Choose* lists the models the key can use (`GET /models`) in a searchable drop-down; when the server does not list them, type the name. Without an AI writer the changelog lists the commit messages.
-- **Commit**: saves open scenes and assets, then commits every change (`git add -A`) with the message you type. Use your Git client for anything more.
-- **Changelog**: QA and Release each have a draft covering the commits since their last successful build. *Preview* writes it; edit it freely. With the *Attach changelog* switch above the build buttons on, a successful build adds its variant's draft to the Discord message and the history, then clears it. An empty draft attaches nothing.
+### AI writer (Changelog tab)
 
-How it is written:
+The base URL (for example `https://api.example.com/v1`) and model of any OpenAI-compatible chat completions API are committed, so the team shares them; each machine enters its own API key, or sets the `ABS_LLM_API_KEY` environment variable (build machines). The base URL must be `https://`, or `http://` on localhost. *Choose* lists the models the key can use (`GET /models`) in a searchable drop-down; when the server does not list them, type the name. Without an AI writer the changelog lists the commit messages.
 
-- Commit messages are often vague, so the AI reads each commit's file list and the diff of its code files (`.cs`, shaders, `.json`, …); scenes, prefabs and art are listed by name only. Entries citing files the commit did not change are dropped. Each commit is summarised once and cached in `Library/ThanhDV.AndroidBuildSupporter/Changelog`; a long list is then merged into a short one with Added, Fixed and Changed.
-- The commit of each variant's last build is saved in the project settings with the version code, so a build made on another machine counts too. With no build recorded, the last 20 commits are used.
-- After a successful build, the tool commits these two settings files itself (`Build QA 1.0.0 (1000008)`, only those files, not pushed), so a clean working tree stays clean. It skips this when they already had uncommitted changes before the build, including Player Settings edited but not saved: commit those yourself.
-- When there are new commits after Preview, the build writes the draft again, or, if you edited it, adds the newer commits below your text.
-- Uncommitted changes are not in the changelog; the message says how many files were uncommitted. Commit before building for an exact changelog.
+### Review before each build
+
+With *Attach changelog* on, *Build QA* and *Build release* open a review window instead of building at once:
+
+- **Uncommitted changes** (`.meta` files not listed): type a message and *Commit* to have them in the changelog (saves open scenes and assets, then `git add -A`). Left uncommitted, they are built but not in the changelog, and the build says how many.
+- **Changelog**: written for this build, then editable. *Regenerate* reads every commit again.
+- **Build** uses the text as it is; **Build without changelog** attaches none. *Cancel*, or a build stopped by its checks, keeps the text until HEAD moves.
+
+Without the switch, a build button builds at once with no changelog.
+
+### What it covers
+
+Each successful build is tagged in git (`qa/1.0.0-1000009`, `release/1.0.0-1000012`) with its reviewed changelog as the tag message, so the team shares them:
+
+- **QA**: the commits since the last QA tag in HEAD's history.
+- **Release**: the reviewed changelogs of the QA tags since the last release tag, plus the commits no reviewed changelog covers (after the last QA build, or of a QA build made without one), merged into one: a feature added then fixed is one *Added* entry, a change undone leaves none. Without QA builds in between, the commits since the last release are read.
+- **First build**: with no QA tag, or no release tag, the changelog is *First QA build.* or *First release build.*, without reading anything.
+- Tags only count in the history they are on: QA builds of a branch not merged are not in a release of another.
+
+The first tagged build turns on `push.followTags` in the repository (unless set), so pushing a branch also pushes the build tags on it, and a pull brings them to the team. Nothing is pushed by the tool.
+
+### How it is written
+
+- Commit messages are often vague, so the AI reads each commit's file list and the diff of its code files (`.cs`, shaders, `.json`, …); scenes, prefabs and art are listed by name only. Entries citing files the commit did not change are dropped.
+- Each commit is summarised once and cached in `Library/ThanhDV.AndroidBuildSupporter/Changelog`, which is reused when a review is opened again. Build commits are skipped.
+- A long list is merged into a short one with Added, Fixed and Changed; an entry the AI neither merges nor drops on purpose is kept, so none is lost silently. At most the newest 300 commits are read.
 
 ## History
 

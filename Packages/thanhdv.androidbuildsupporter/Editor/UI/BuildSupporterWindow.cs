@@ -14,7 +14,7 @@ namespace ThanhDV.AndroidBuildSupporter
     /// <summary>The Android settings edited most, the tool's own settings, and the two build buttons.</summary>
     internal sealed class BuildSupporterWindow : EditorWindow
     {
-        private const string StylePath = "Packages/thanhdv.androidbuildsupporter/Editor/UI/BuildSupporterWindow.uss";
+        public const string StylePath = "Packages/thanhdv.androidbuildsupporter/Editor/UI/BuildSupporterWindow.uss";
         private const string TabPref = "ThanhDV.AndroidBuildSupporter.Tab";
         private static readonly Regex SymbolPattern = new Regex("^[A-Za-z_][A-Za-z0-9_]*$");
         private static readonly string[] Tabs = { "App", "Android", "Build", "Distribution", "Changelog", "History" };
@@ -99,6 +99,7 @@ namespace ThanhDV.AndroidBuildSupporter
             ListDevicesAsync();
             _ = TurnOffInstallWithoutDeviceAsync(false);
             LoadAliasesAsync(false);
+            LoadTaggedCodesAsync();
             // Signed in before the name was saved: read it once.
             if (GoogleAuth.IsSignedIn && string.IsNullOrEmpty(LocalSettings.instance.googleAccount)) LoadGoogleAccountAsync();
             CheckDriveRootAsync();
@@ -115,9 +116,16 @@ namespace ThanhDV.AndroidBuildSupporter
         private void OnFocus()
         {
             Refresh();
-            // Commits made in another Git client show up when coming back to the window.
-            changelog.Reload();
+            // Builds tagged on other machines arrive with a pull.
+            LoadTaggedCodesAsync();
             _ = TurnOffInstallWithoutDeviceAsync(false);
+        }
+
+        /// <summary>The version code of the next build depends on the codes builds were tagged with.</summary>
+        private async void LoadTaggedCodesAsync()
+        {
+            await VersionCode.LoadTaggedAsync();
+            Refresh();
         }
 
         private void Refresh()
@@ -139,15 +147,17 @@ namespace ThanhDV.AndroidBuildSupporter
             UpdateFooter();
             if (BuildRunner.IsRunning) return;
             Refresh();
-            // A build moves the last built commit and uses up the draft.
-            changelog.Reload();
+            // A build tags its version code.
+            LoadTaggedCodesAsync();
         }
 
         private void UpdateFooter()
         {
             bool running = BuildRunner.IsRunning;
-            buildQa.SetEnabled(!running && !checkingDevices);
-            buildRelease.SetEnabled(!running && !checkingDevices);
+            // One build at a time: none while its changelog is reviewed.
+            bool ready = !running && !checkingDevices && !BuildReviewWindow.IsOpen;
+            buildQa.SetEnabled(ready);
+            buildRelease.SetEnabled(ready);
             progress.style.display = running ? DisplayStyle.Flex : DisplayStyle.None;
             progressFill.style.width = Length.Percent(Mathf.Clamp01(BuildRunner.ProgressValue) * 100f);
             status.text = BuildRunner.Status;
@@ -276,7 +286,7 @@ namespace ThanhDV.AndroidBuildSupporter
                 () => local.uploadEnabled, v => local.uploadEnabled = v, CheckUploadAsync);
             Switch(switches, "Notify Discord", "Send the result to Discord (Distribution tab)",
                 () => local.notifyEnabled, v => local.notifyEnabled = v, CheckNotifyAsync);
-            Switch(switches, "Attach changelog", "Add the changelog draft of the build's variant to the Discord message and the history (Changelog tab)",
+            Switch(switches, "Attach changelog", "Review the changelog before each build, then add it to the Discord message, the history and the build's git tag",
                 () => local.changelogEnabled, v => local.changelogEnabled = v, CheckChangelogAsync);
             footer.Add(switches);
             // Results of what the user just did hide by themselves; problems that block the build stay until fixed.
@@ -349,7 +359,9 @@ namespace ThanhDV.AndroidBuildSupporter
         private async void StartBuild(BuildVariant variant)
         {
             if (await TurnOffInstallWithoutDeviceAsync(true)) return;
-            BuildRunner.Start(variant);
+            // A git repository is checked again: the switch was turned on in one.
+            if (LocalSettings.instance.changelogEnabled && await Git.HeadAsync() != null) BuildReviewWindow.Open(variant);
+            else BuildRunner.Start(variant);
         }
 
         /// <summary>
@@ -512,7 +524,7 @@ namespace ThanhDV.AndroidBuildSupporter
                 return $"{code}  ·  build {VersionCode.BuildOf(code):00}";
             }, Source.Unity);
             form.Hint(version, () => versionError == null && nextCode != PlayerSettings.Android.bundleVersionCode
-                ? $"The next build uses {nextCode} (version {PlayerSettings.bundleVersion}, build 00)."
+                ? $"The next build uses {nextCode} (version {PlayerSettings.bundleVersion}, build {VersionCode.BuildOf(nextCode):00})."
                 : null);
             form.Hint(version, "Each part after the first takes 2 digits, then a 2-digit build number that goes up after every successful build and restarts at 00 for a new version.");
             form.Notice(version, () => versionError, "error");

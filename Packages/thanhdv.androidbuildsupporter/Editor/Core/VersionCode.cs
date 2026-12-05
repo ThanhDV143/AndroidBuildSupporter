@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using UnityEditor;
 
 namespace ThanhDV.AndroidBuildSupporter
@@ -79,8 +81,19 @@ namespace ThanhDV.AndroidBuildSupporter
         }
 
         /// <summary>
+        /// The codes of the builds tagged in git, read by <see cref="LoadTaggedAsync"/>; null outside a git repository.
+        /// In a repository the stored code is the one the last build used, and a code without a tag (a failed build)
+        /// is used again; outside one, a successful build stores the next code itself.
+        /// </summary>
+        public static HashSet<int> Tagged { get; private set; }
+
+        public static async Task LoadTaggedAsync() =>
+            Tagged = await Git.HeadAsync() == null ? null : await Git.TaggedCodesAsync();
+
+        /// <summary>
         /// The version code the next build uses, without writing anything: the current code when it belongs to the
-        /// current version, otherwise the new version's code with build 00.
+        /// current version and no build is tagged with it, the code after it when one is, otherwise the new version's
+        /// code with build 00.
         /// </summary>
         /// <returns>Null when that code is valid, otherwise why it is not.</returns>
         public static string Evaluate(out int next)
@@ -88,7 +101,11 @@ namespace ThanhDV.AndroidBuildSupporter
             int current = PlayerSettings.Android.bundleVersionCode;
             next = current;
             if (!TryGetBase(PlayerSettings.bundleVersion, Parts, out int baseCode, out string error)) return error;
-            if (current / 100 == baseCode) return null;
+            if (current / 100 == baseCode)
+            {
+                if (Tagged != null && Tagged.Contains(current)) next = current + 1;
+                return null;
+            }
 
             int code = baseCode * 100;
             if (code <= current)
@@ -99,8 +116,8 @@ namespace ThanhDV.AndroidBuildSupporter
         }
 
         /// <summary>
-        /// Writes the code <see cref="Evaluate"/> gives. Only called when a build starts: the stored code is then always
-        /// one a build used (plus one), and changing the version without building never moves it.
+        /// Writes the code <see cref="Evaluate"/> gives. Only called when a build starts, so changing the version
+        /// without building never moves it.
         /// </summary>
         public static string Apply()
         {

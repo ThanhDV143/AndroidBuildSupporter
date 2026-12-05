@@ -30,7 +30,9 @@ namespace ThanhDV.AndroidBuildSupporter
         public static float ProgressValue { get; private set; }
         public static event Action Changed;
 
-        public static async void Start(BuildVariant variant)
+        /// <param name="changelog">The reviewed changelog, or null for none.</param>
+        /// <param name="changelogNote">What the changelog does not cover, shown with it.</param>
+        public static async void Start(BuildVariant variant, string changelog = null, string changelogNote = null)
         {
             if (IsRunning || BuildPipeline.isBuildingPlayer)
             {
@@ -49,7 +51,7 @@ namespace ThanhDV.AndroidBuildSupporter
             EditorApplication.LockReloadAssemblies();
             try
             {
-                await RunAsync(variant);
+                await RunAsync(variant, changelog, changelogNote);
             }
             catch (Exception e)
             {
@@ -64,19 +66,16 @@ namespace ThanhDV.AndroidBuildSupporter
             }
         }
 
-        private static async Task RunAsync(BuildVariant variant)
+        private static async Task RunAsync(BuildVariant variant, string changelog, string changelogNote)
         {
             bool release = variant == BuildVariant.Release;
             string title = release ? "Release" : "QA";
             LocalSettings local = LocalSettings.instance;
             local.SyncKeystorePasswords();
 
-            // A build changes the build files itself (version code, last built commit) and commits them afterwards,
-            // but only when they hold no change of the user's: unsaved settings are written first to be seen.
-            AssetDatabase.SaveAssets();
-            bool commitBuildFiles = await Git.BuildFilesCleanAsync();
-
             SetStatus($"{title}: checking settings…");
+            // The version code depends on which codes builds were tagged with.
+            await VersionCode.LoadTaggedAsync();
             List<string> errors = await Preflight.RunAsync(variant);
             if (errors.Count > 0)
             {
@@ -87,9 +86,17 @@ namespace ThanhDV.AndroidBuildSupporter
                 return;
             }
 
-            // The commit built, and the work not in it, which its changelog does not cover. No commit outside a git repository.
+            // In a git repository every build is its own commit holding the version code it uses, so the working tree
+            // stays clean and the build's tag marks exactly what was built. No commit outside a repository.
             string head = await Git.HeadAsync();
-            int uncommitted = head == null ? 0 : (await Git.UncommittedAsync()).Count;
+            string commitError = null;
+            if (head != null)
+            {
+                SetStatus($"{title}: committing the version code…");
+                AssetDatabase.SaveAssets();
+                commitError = await Git.CommitBuildFileAsync(Git.BuildMessage(variant, PlayerSettings.bundleVersion, PlayerSettings.Android.bundleVersionCode));
+                head = await Git.HeadAsync();
+            }
 
             BuildSupporterSettings settings = BuildSupporterSettings.instance;
             DateTime started = DateTime.Now;
@@ -105,8 +112,11 @@ namespace ThanhDV.AndroidBuildSupporter
                 startedAt = started.ToString("yyyy-MM-dd HH:mm"),
                 folder = Naming.OutputFolder(variant, started),
                 driveFolder = Naming.DriveFolder(variant, started),
-                commit = head
+                commit = head,
+                changelog = changelog,
+                changelogNote = changelog == null ? null : changelogNote
             };
+            if (commitError != null) record.warnings.Add("Could not commit the version code: " + commitError);
             string fileName = Naming.FileName(variant, started);
             string apk = Path.Combine(record.folder, fileName + ".apk");
             string aab = Path.Combine(record.folder, fileName + ".aab");
@@ -135,9 +145,17 @@ namespace ThanhDV.AndroidBuildSupporter
                 }
                 else
                 {
-                    // The next build gets a new code; Google Play never accepts the same code twice.
-                    PlayerSettings.Android.bundleVersionCode = record.code + 1;
-                    AssetDatabase.SaveAssets();
+                    // Google Play never accepts the same code twice. In a repository the build's tag says the code is
+                    // used; outside one the next code is stored now.
+                    if (head == null)
+                    {
+                        PlayerSettings.Android.bundleVersionCode = record.code + 1;
+                        AssetDatabase.SaveAssets();
+                    }
+                    else
+                    {
+                        await TagAsync(variant, record, changelog);
+                    }
                     record.state = Succeeded;
 
                     string installApk = release ? null : apk;
@@ -156,18 +174,8 @@ namespace ThanhDV.AndroidBuildSupporter
                         ? Task.FromResult(new List<string>())
                         : Adb.InstallAsync(installApk, package, local.installTarget, record.warnings);
                     Task upload = UploadAsync(variant, record, progress);
-                    Task<string> changelog = Changelog.ForBuildAsync(variant, head);
-                    await Task.WhenAll(install, upload, changelog);
+                    await Task.WhenAll(install, upload);
                     record.installedOn = install.Result;
-                    record.changelog = changelog.Result;
-                    if (record.changelog != null && uncommitted > 0)
-                        record.changelogNote = $"Built with {uncommitted} uncommitted file(s), which this changelog does not cover.";
-                    Changelog.OnBuilt(variant, head);
-                    if (commitBuildFiles && head != null)
-                    {
-                        string commitError = await Git.CommitBuildFilesAsync($"Build {title} {record.version} ({record.code})");
-                        if (commitError != null) record.warnings.Add("Could not commit the build settings: " + commitError);
-                    }
                     if (record.warnings.Count > 0) record.state = Warning;
                 }
             }
@@ -200,6 +208,23 @@ namespace ThanhDV.AndroidBuildSupporter
             if (record.state == Failed) Debug.LogError("[Android Build Supporter] " + record.error);
             foreach (string warning in record.warnings) Debug.LogWarning("[Android Build Supporter] " + warning);
             if (record.installedOn.Count > 0) Debug.Log("[Android Build Supporter] Installed on " + string.Join(", ", record.installedOn));
+        }
+
+        /// <summary>
+        /// Tags the build's commit with its changelog, which the next changelogs start from and a release gathers.
+        /// The tag stays local like the commit; push.followTags is turned on so pushing the branch carries it.
+        /// </summary>
+        private static async Task TagAsync(BuildVariant variant, BuildRecord record, string changelog)
+        {
+            string name = Git.TagName(variant, record.version, record.code);
+            string error = await Git.TagAsync(name, record.commit, changelog ?? Changelog.NoChangelog);
+            if (error != null)
+            {
+                record.warnings.Add($"Could not tag the build as {name}: {error}");
+                return;
+            }
+            if (await Git.FollowTagsAsync())
+                Debug.Log("[Android Build Supporter] Turned on push.followTags in this repository: pushing a branch now also pushes the build tags on it.");
         }
 
         /// <summary>

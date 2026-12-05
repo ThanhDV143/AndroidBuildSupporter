@@ -19,40 +19,41 @@ namespace ThanhDV.AndroidBuildSupporter
         public string[] files = new string[0];
     }
 
-    /// <summary>The changelog of a variant's next build, written by Preview and editable by hand.</summary>
-    [Serializable]
-    internal sealed class ChangelogDraft
+    /// <summary>A changelog written for the review before a build.</summary>
+    internal sealed class ChangelogResult
     {
-        public string text = "";
-        /// <summary>What Preview wrote; the text differs from it once edited by hand.</summary>
-        public string generated = "";
-        /// <summary>Commit of the last build the draft starts after; empty when none was known.</summary>
-        public string since = "";
-        /// <summary>The commit the draft goes up to.</summary>
-        public string head = "";
-
-        public bool IsEmpty => string.IsNullOrWhiteSpace(text);
-        public bool Edited => (text ?? "") != (generated ?? "");
+        public string Text;
+        /// <summary>What it covers.</summary>
+        public string Source;
+        /// <summary>What went wrong or was left out; null when nothing.</summary>
+        public string Note;
     }
 
     /// <summary>
-    /// Writes the changelog of the commits since a variant's last build. Each commit is summarised once from its
-    /// diff by the AI writer and cached; entries citing files the commit did not change are dropped. Without the AI,
-    /// or when it fails, a commit's message is used instead.
+    /// Writes the changelog of a build from the build tags in git. QA: the commits since the last QA tag, each
+    /// summarised once from its diff by the AI writer and cached; entries citing files the commit did not change are
+    /// dropped. Release: the reviewed changelogs of the QA tags since the last release tag, plus the commits no QA tag
+    /// covers, merged into one. Without the AI, or when it fails, a commit's message is used instead.
     /// </summary>
     internal static class Changelog
     {
         /// <summary>The version in the path drops summaries written by an older prompt.</summary>
         private const string CacheFolder = "Library/ThanhDV.AndroidBuildSupporter/Changelog/v1";
-        public const int FirstCommits = 20;
-        private const int MaxCommits = 100;
+        private const int MaxCommits = 300;
         private const int MaxFilesListed = 60;
         private const int MaxCodeFiles = 40;
         private const int MaxDiffChars = 8000;
         private const int MaxBatchChars = 40000;
         /// <summary>Longer lists are merged by the AI into a shorter one.</summary>
         private const int MergeAbove = 8;
+        /// <summary>Longer lists are merged in parts of this size first, so no answer gets too long.</summary>
+        private const int MergeChunk = 40;
+
         public const string NothingNotable = "Internal changes only.";
+        public const string FirstQa = "First QA build.";
+        public const string FirstRelease = "First release build.";
+        /// <summary>The message of a build tag made without a changelog: a release reads its commits instead.</summary>
+        public const string NoChangelog = "No changelog.";
 
         private static readonly string[] Types = { "added", "fixed", "changed" };
         private static readonly string[] Headings = { "Added", "Fixed", "Changed" };
@@ -85,20 +86,22 @@ Answer with JSON only, in this shape, with every commit you were given:
 
 Rules:
 - Merge entries about the same thing into one, and drop repeats.
-- A feature added and later fixed or changed in the same list is one ""added"" entry.
+- Describe the final state: a feature added and later fixed or changed in the list is one ""added"" entry; a change later undone, or a feature later removed, leaves no entry.
+- A bug fixed in something added in the same list is not a separate entry.
 - Keep every other change, and never add anything the entries do not say.
 - Each entry is one short English sentence of at most 15 words.
 - type is ""added"", ""fixed"" or ""changed""; from lists the numbers of the entries it comes from.
+- dropped lists the numbers of the entries left out by the rules above. Every number must be in a from or in dropped.
 
 Answer with JSON only, in this shape:
-{""items"":[{""type"":""added"",""text"":""..."",""from"":[1,3]}]}";
+{""items"":[{""type"":""added"",""text"":""..."",""from"":[1,3]}],""dropped"":[2]}";
 
         [Serializable]
         private sealed class CommitSummary
         {
             public string hash;
             public ChangeItem[] items = new ChangeItem[0];
-            /// <summary>Only build settings changed (the commit recording a build): not a change to report.</summary>
+            /// <summary>A build commit, which only records the version code: not a change to report.</summary>
             public bool skipped;
         }
 
@@ -120,6 +123,7 @@ Answer with JSON only, in this shape:
         private sealed class MergeReply
         {
             public MergedItem[] items;
+            public int[] dropped;
         }
 
         private sealed class Input
@@ -129,130 +133,145 @@ Answer with JSON only, in this shape:
             public string Text;
         }
 
-        public static ChangelogDraft Draft(BuildVariant variant)
+        /// <summary>Part of a release, oldest first: the reviewed entries of a QA tag, or commits to read.</summary>
+        private sealed class Segment
         {
-            LocalSettings local = LocalSettings.instance;
-            if (local.qaDraft == null) local.qaDraft = new ChangelogDraft();
-            if (local.releaseDraft == null) local.releaseDraft = new ChangelogDraft();
-            return variant == BuildVariant.QA ? local.qaDraft : local.releaseDraft;
+            public List<ChangeItem> Items;
+            /// <summary>Newest first, as git log gives them.</summary>
+            public List<GitCommit> Commits;
         }
 
-        /// <returns>The commit of the variant's last successful build, shared through the project settings; null when none.</returns>
-        public static string LastBuilt(BuildVariant variant)
+        /// <summary>Writes the changelog of a build of HEAD.</summary>
+        /// <param name="fresh">Summarise every commit again instead of using the cache.</param>
+        public static async Task<ChangelogResult> WriteAsync(BuildVariant variant, bool fresh, Action<string> progress)
         {
-            BuildSupporterSettings settings = BuildSupporterSettings.instance;
-            string hash = variant == BuildVariant.QA ? settings.lastQaCommit : settings.lastReleaseCommit;
-            return Git.IsHash(hash) ? hash : null;
+            string head = await Git.HeadAsync() ?? throw new InvalidOperationException("This project is not a git repository with commits.");
+            CleanOldCaches();
+            return variant == BuildVariant.QA ? await WriteQaAsync(head, fresh, progress) : await WriteReleaseAsync(head, fresh, progress);
         }
 
-        private static string Name(BuildVariant variant) => variant == BuildVariant.QA ? "QA" : "release";
-
-        /// <summary>Writes the variant's draft from the commits since its last build.</summary>
-        /// <returns>What the draft covers, or what went wrong, and whether all went well.</returns>
-        public static async Task<(string message, bool ok)> PreviewAsync(BuildVariant variant, Action<string> progress)
+        private static async Task<ChangelogResult> WriteQaAsync(string head, bool fresh, Action<string> progress)
         {
-            string head = await Git.HeadAsync();
-            if (head == null) return ("This project is not a git repository with commits.", false);
+            string since = await Git.NearestTagAsync("qa/*");
+            if (since == null) return new ChangelogResult { Text = FirstQa, Source = "No QA build is tagged yet: this is the first one." };
 
-            var (commits, since, rangeNote) = await CommitsAsync(LastBuilt(variant), head, Name(variant));
-            var (text, note) = await WriteAsync(commits, progress);
-            ChangelogDraft draft = Draft(variant);
-            draft.text = draft.generated = text;
-            draft.since = since ?? "";
-            draft.head = head;
-            LocalSettings.instance.Save();
-
-            string message = commits.Count == 0 ? $"No new commits since the last {Name(variant)} build." :
-                text.Length == 0 ? "These commits only change build settings." :
-                $"Written from {commits.Count} commit(s).";
-            string extra = string.Join(" ", new[] { rangeNote, note }.Where(n => n != null));
-            return (extra.Length == 0 ? message : message + " " + extra, note == null);
-        }
-
-        /// <summary>
-        /// The changelog a build of <paramref name="head"/> attaches: the variant's draft, brought up to that commit.
-        /// A draft not edited by hand is written again; an edited one keeps its text and gets the newer commits below.
-        /// </summary>
-        /// <returns>Null when the changelog is off or the draft is empty.</returns>
-        public static async Task<string> ForBuildAsync(BuildVariant variant, string head)
-        {
-            ChangelogDraft draft = Draft(variant);
-            if (!LocalSettings.instance.changelogEnabled || draft.IsEmpty) return null;
-            string text = draft.text.Trim();
-            if (head == null || (draft.head == head && draft.since == (LastBuilt(variant) ?? ""))) return text;
-
-            try
+            List<GitCommit> commits = await Git.LogAsync(since, head, MaxCommits);
+            var (text, note) = await WriteSegmentsAsync(new List<Segment> { new Segment { Commits = commits } }, fresh, progress);
+            return new ChangelogResult
             {
-                if (!draft.Edited)
+                Text = text.Length > 0 ? text : $"No changes since {since}.",
+                Source = $"Since {since}: {Count(commits.Count, "commit")}" + (commits.Count == MaxCommits ? $", only the newest {MaxCommits} read." : "."),
+                Note = note
+            };
+        }
+
+        private static async Task<ChangelogResult> WriteReleaseAsync(string head, bool fresh, Action<string> progress)
+        {
+            string last = await Git.NearestTagAsync("release/*");
+            if (last == null) return new ChangelogResult { Text = FirstRelease, Source = "No release build is tagged yet: this is the first one." };
+
+            // Between two QA tags, or after the last one, are commits no reviewed changelog covers: those are read.
+            var segments = new List<Segment>();
+            string previous = last;
+            int reviewed = 0;
+            foreach (GitTag tag in await Git.TagsAsync("qa", last))
+            {
+                List<ChangeItem> items = Parse(tag.Message);
+                if (items != null)
                 {
-                    var (commits, _, _) = await CommitsAsync(LastBuilt(variant), head, Name(variant));
-                    string fresh = (await WriteAsync(commits, null)).text;
-                    return fresh.Length > 0 ? fresh : null;
+                    segments.Add(new Segment { Items = items });
+                    reviewed++;
                 }
-
-                if (!await Git.ExistsAsync(draft.head)) return text;
-                List<GitCommit> newer = await Git.LogAsync(draft.head, head, MaxCommits);
-                string added = (await WriteAsync(newer, null)).text;
-                return added.Length == 0 || added == NothingNotable ? text : $"{text}\n\nAlso since {Git.Short(draft.head)}:\n{added}";
+                else
+                {
+                    segments.Add(new Segment { Commits = await Git.LogAsync(previous, tag.Name, MaxCommits) });
+                }
+                previous = tag.Name;
             }
-            catch (Exception e)
+            segments.Add(new Segment { Commits = await Git.LogAsync(previous, head, MaxCommits) });
+
+            // The oldest commits go first when there are too many.
+            int read = segments.Sum(s => s.Commits?.Count ?? 0);
+            bool cut = read > MaxCommits;
+            for (int i = 0; i < segments.Count && segments.Sum(s => s.Commits?.Count ?? 0) > MaxCommits; i++)
             {
-                Debug.LogWarning("[Android Build Supporter] Could not bring the changelog up to date, so the draft is used as it is: " + e.Message);
-                return text;
+                List<GitCommit> commits = segments[i].Commits;
+                if (commits == null) continue;
+                int excess = segments.Sum(s => s.Commits?.Count ?? 0) - MaxCommits;
+                commits.RemoveRange(Math.Max(0, commits.Count - excess), Math.Min(excess, commits.Count));
             }
+
+            var (text, note) = await WriteSegmentsAsync(segments, fresh, progress);
+            string source = $"Since {last}: {Count(reviewed, "reviewed QA changelog")}, {Count(Math.Min(read, MaxCommits), "commit")} read" +
+                            (cut ? $" (only the newest {MaxCommits})." : ".");
+            return new ChangelogResult { Text = text.Length > 0 ? text : $"No changes since {last}.", Source = source, Note = note };
         }
 
-        /// <summary>After a successful build: the variant's next changelog starts after this commit, and its draft is used up.</summary>
-        public static void OnBuilt(BuildVariant variant, string head)
-        {
-            if (head == null) return;
-            BuildSupporterSettings settings = BuildSupporterSettings.instance;
-            if (variant == BuildVariant.QA) settings.lastQaCommit = head;
-            else settings.lastReleaseCommit = head;
-            settings.Save();
+        private static string Count(int count, string noun) => $"{count} {noun}{(count == 1 ? "" : "s")}";
 
-            ChangelogDraft draft = Draft(variant);
-            draft.text = draft.generated = draft.since = draft.head = "";
-            LocalSettings.instance.Save();
-        }
-
-        /// <summary>The commits since <paramref name="since"/>, or the last <see cref="FirstCommits"/> when it is not known here.</summary>
-        private static async Task<(List<GitCommit> commits, string since, string note)> CommitsAsync(string since, string head, string variant)
+        /// <returns>The changelog of the segments, shortened when long, and a note when the AI was not used.</returns>
+        private static async Task<(string text, string note)> WriteSegmentsAsync(List<Segment> segments, bool fresh, Action<string> progress)
         {
-            if (since != null && await Git.ExistsAsync(since))
-            {
-                List<GitCommit> commits = await Git.LogAsync(since, head, MaxCommits);
-                return (commits, since, commits.Count == MaxCommits ? $"Only the newest {MaxCommits} commits are used." : null);
-            }
-            string note = since == null
-                ? $"No {variant} build recorded yet, so the last {FirstCommits} commits are used."
-                : $"Commit {Git.Short(since)} of the last {variant} build is not in this repository (pull first), so the last {FirstCommits} commits are used.";
-            return (await Git.LogAsync(null, head, FirstCommits), null, note);
-        }
+            // Oldest first, so a feature comes before its later fix.
+            List<GitCommit> commits = segments.Where(s => s.Commits != null).SelectMany(s => Enumerable.Reverse(s.Commits)).ToList();
+            var (summaries, notable, note) = await SummarizeAsync(commits, fresh, progress);
+            List<ChangeItem> items = segments
+                .SelectMany(s => s.Items ?? Enumerable.Reverse(s.Commits).SelectMany(c => summaries[c.Hash]).ToList())
+                .ToList();
+            notable |= segments.Any(s => s.Items != null && s.Items.Count > 0);
 
-        private static async Task<(string text, string note)> WriteAsync(List<GitCommit> commits, Action<string> progress)
-        {
-            var (items, notable, note) = await SummarizeAsync(commits, progress);
             if (items.Count > MergeAbove && Llm.IsConfigured)
             {
                 progress?.Invoke("Shortening the changelog…");
+                if (items.Count > MergeChunk)
+                {
+                    var parts = new List<ChangeItem>();
+                    for (int i = 0; i < items.Count; i += MergeChunk) parts.AddRange(await MergeAsync(items.Skip(i).Take(MergeChunk).ToList()));
+                    items = parts;
+                }
                 items = await MergeAsync(items);
             }
             return (Format(items, notable), note);
         }
 
-        /// <returns>The entries of the commits, oldest first; whether any commit changed more than build settings; a note when the AI was not used.</returns>
-        private static async Task<(List<ChangeItem> items, bool notable, string note)> SummarizeAsync(List<GitCommit> commits, Action<string> progress)
+        /// <summary>The entries of a reviewed changelog; null for a tag that has none, whose commits are read instead.</summary>
+        private static List<ChangeItem> Parse(string message)
         {
-            // Oldest first, so a feature comes before its later fix.
-            commits = Enumerable.Reverse(commits).ToList();
+            string text = (message ?? "").Trim();
+            if (text.Length == 0 || text == NoChangelog || text == FirstQa) return null;
+
+            var items = new List<ChangeItem>();
+            string type = "changed";
+            foreach (string raw in text.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line == NothingNotable || line.StartsWith("No changes since ", StringComparison.Ordinal)) continue;
+                int heading = Array.FindIndex(Headings, h => string.Equals(h, line.TrimEnd(':'), StringComparison.OrdinalIgnoreCase));
+                if (heading >= 0)
+                {
+                    type = Types[heading];
+                    continue;
+                }
+                string entry = OneLine(line);
+                if (entry.Length > 0) items.Add(new ChangeItem { type = type, text = entry });
+            }
+            return items;
+        }
+
+        /// <returns>The entries of each commit; whether any commit is more than a build commit; a note when the AI was not used.</returns>
+        private static async Task<(Dictionary<string, ChangeItem[]> summaries, bool notable, string note)> SummarizeAsync(
+            List<GitCommit> commits, bool fresh, Action<string> progress)
+        {
             var results = new Dictionary<string, ChangeItem[]>();
             var pending = new List<Input>();
+            var seen = new HashSet<string>();
             bool notable = false;
             for (int i = 0; i < commits.Count; i++)
             {
                 GitCommit commit = commits[i];
-                CommitSummary cached = LoadCache(commit.Hash);
+                // Ranges between tags on merged branches can share commits.
+                if (!seen.Add(commit.Hash)) continue;
+                CommitSummary cached = fresh ? null : LoadCache(commit.Hash);
                 if (cached != null)
                 {
                     results[commit.Hash] = cached.items ?? new ChangeItem[0];
@@ -262,7 +281,7 @@ Answer with JSON only, in this shape:
 
                 progress?.Invoke($"Reading commit {i + 1} of {commits.Count}…");
                 List<(char status, string path)> files = await Git.FilesAsync(commit.Hash);
-                if (files.All(f => Git.BuildFiles.Contains(f.path)))
+                if (Git.IsBuildCommit(commit, files.Select(f => f.path)))
                 {
                     SaveCache(new CommitSummary { hash = commit.Hash, skipped = true });
                     results[commit.Hash] = new ChangeItem[0];
@@ -275,7 +294,7 @@ Answer with JSON only, in this shape:
             string note = null;
             if (pending.Count > 0 && !Llm.IsConfigured)
             {
-                note = "The AI writer is not set up, so the commit messages are listed.";
+                note = "The AI writer is not set up (Changelog tab), so the commit messages are listed.";
             }
             else if (pending.Count > 0)
             {
@@ -305,7 +324,7 @@ Answer with JSON only, in this shape:
             }
 
             foreach (Input input in pending.Where(p => !results.ContainsKey(p.Commit.Hash))) results[input.Commit.Hash] = FromMessage(input.Commit);
-            return (commits.SelectMany(c => results[c.Hash]).ToList(), notable, note);
+            return (results, notable, note);
         }
 
         private static async Task<string> DescribeAsync(Input input)
@@ -384,7 +403,10 @@ Answer with JSON only, in this shape:
                    paths.FirstOrDefault(p => p.EndsWith("/" + cited, StringComparison.OrdinalIgnoreCase));
         }
 
-        /// <summary>Merges entries about the same thing; the merged ones must say which entries they come from.</summary>
+        /// <summary>
+        /// Merges entries about the same thing. The AI says which entries each merged one comes from and which it
+        /// dropped on purpose; an entry it says nothing about is kept as it is, so none is lost silently.
+        /// </summary>
         private static async Task<List<ChangeItem>> MergeAsync(List<ChangeItem> items)
         {
             try
@@ -393,6 +415,7 @@ Answer with JSON only, in this shape:
                 string answer = await Llm.CompleteAsync(MergePrompt, list);
                 MergeReply reply = JsonUtility.FromJson<MergeReply>(Llm.JsonPart(answer) ?? "{}");
                 var merged = new List<ChangeItem>();
+                var accounted = new HashSet<int>((reply?.dropped ?? new int[0]).Where(i => i >= 1 && i <= items.Count));
                 foreach (MergedItem item in reply?.items ?? new MergedItem[0])
                 {
                     string type = (item?.type ?? "").Trim().ToLowerInvariant();
@@ -400,8 +423,11 @@ Answer with JSON only, in this shape:
                     int[] from = item?.from ?? new int[0];
                     if (!Types.Contains(type) || text.Length == 0 || text.Length > 300 || from.Length == 0 || from.Any(i => i < 1 || i > items.Count)) continue;
                     merged.Add(new ChangeItem { type = type, text = text, files = from.SelectMany(i => items[i - 1].files ?? new string[0]).Distinct().ToArray() });
+                    accounted.UnionWith(from);
                 }
-                return merged.Count > 0 ? merged : items;
+                if (merged.Count == 0) return items;
+                merged.AddRange(items.Where((item, i) => !accounted.Contains(i + 1)));
+                return merged;
             }
             catch (Exception e)
             {
@@ -421,7 +447,7 @@ Answer with JSON only, in this shape:
         }
 
         /// <summary>Added, Fixed and Changed, each with its entries.</summary>
-        /// <param name="notable">Whether a commit changed more than build settings, which gives a line even without entries.</param>
+        /// <param name="notable">Whether a commit was more than a build commit, which gives a line even without entries.</param>
         private static string Format(List<ChangeItem> items, bool notable)
         {
             var text = new StringBuilder();
@@ -446,6 +472,28 @@ Answer with JSON only, in this shape:
             Regex.Replace(text ?? "", @"\s+", " ").Trim().TrimStart('-', '*', ' ');
 
         private static string Clip(string text, int max) => text.Length <= max ? text : text.Substring(0, max) + "\n… (cut)";
+
+        private static bool cleaned;
+
+        /// <summary>Once per session: removes the summaries of older prompts.</summary>
+        private static void CleanOldCaches()
+        {
+            if (cleaned) return;
+            cleaned = true;
+            string parent = Path.GetDirectoryName(CacheFolder);
+            if (parent == null || !Directory.Exists(parent)) return;
+            foreach (string folder in Directory.GetDirectories(parent).Where(d => Path.GetFileName(d) != Path.GetFileName(CacheFolder)))
+            {
+                try
+                {
+                    Directory.Delete(folder, true);
+                }
+                catch (Exception)
+                {
+                    // In use or read-only: tried again next session.
+                }
+            }
+        }
 
         private static CommitSummary LoadCache(string hash)
         {
