@@ -38,14 +38,14 @@ namespace ThanhDV.AndroidBuildSupporter
     internal static class Changelog
     {
         /// <summary>The version in the path drops summaries written by an older prompt.</summary>
-        private const string CacheFolder = "Library/ThanhDV.AndroidBuildSupporter/Changelog/v1";
+        private const string CacheFolder = "Library/ThanhDV.AndroidBuildSupporter/Changelog/v2";
         private const int MaxCommits = 300;
         private const int MaxFilesListed = 60;
         private const int MaxCodeFiles = 40;
         private const int MaxDiffChars = 8000;
         private const int MaxBatchChars = 40000;
         /// <summary>Longer lists are merged by the AI into a shorter one.</summary>
-        private const int MergeAbove = 8;
+        private const int MergeAbove = 3;
         /// <summary>Longer lists are merged in parts of this size first, so no answer gets too long.</summary>
         private const int MergeChunk = 40;
 
@@ -73,8 +73,9 @@ namespace ThanhDV.AndroidBuildSupporter
 Rules:
 - Commit messages are often vague or wrong. Base every entry on the diff and the file list; use the message only to understand them.
 - One entry per change a tester could notice or should test: a feature or content added, a bug fixed, or behaviour, balance or UI changed.
+- Changes to the same feature, screen or setting are one entry, and so are side effects of a change. Most commits need one entry or none.
 - Leave out refactoring, formatting, comments, logging, editor-only tools and tests. A commit may have no entry.
-- Each entry is one short English sentence of at most 15 words, in plain words, without code identifiers unless a tester needs them. Do not start it with its type.
+- Each entry is one short English sentence of at most 10 words, in plain words, without code identifiers unless a tester needs them. Do not start it with its type.
 - type is ""added"", ""fixed"" or ""changed"".
 - files lists the paths the entry is based on, copied exactly from that commit's file list.
 - Never state anything the diff and the file list do not show.
@@ -85,11 +86,11 @@ Answer with JSON only, in this shape, with every commit you were given:
         private const string MergePrompt = @"You shorten the changelog of a Unity game build for its QA testers. You get numbered entries, oldest first, each with its type.
 
 Rules:
-- Merge entries about the same thing into one, and drop repeats.
+- Merge entries about the same feature, screen or setting into one, and drop repeats.
 - Describe the final state: a feature added and later fixed or changed in the list is one ""added"" entry; a change later undone, or a feature later removed, leaves no entry.
 - A bug fixed in something added in the same list is not a separate entry.
 - Keep every other change, and never add anything the entries do not say.
-- Each entry is one short English sentence of at most 15 words.
+- Each entry is one short English sentence of at most 10 words.
 - type is ""added"", ""fixed"" or ""changed""; from lists the numbers of the entries it comes from.
 - dropped lists the numbers of the entries left out by the rules above. Every number must be in a from or in dropped.
 
